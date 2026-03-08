@@ -112,7 +112,7 @@ class _TrickDashboardState extends State<TrickDashboard> {
                     BoxShadow(
                       color:
                           (_tracker.isTracking ? Colors.redAccent : Colors.cyan)
-                              .withOpacity(0.5),
+                              .withValues(alpha: 0.5),
                       blurRadius: _tracker.isTracking ? 30 : 10,
                       spreadRadius: _tracker.isTracking ? 10 : 2,
                     ),
