@@ -2,282 +2,217 @@ import 'dart:async';
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:sensors_plus/sensors_plus.dart';
-import 'package:vector_math/vector_math_64.dart'
-    hide Colors; // Hide Colors to avoid conflict with Material
 
-void main() {
-  runApp(const TrickApp());
-}
+void main() => runApp(const ProAirApp());
 
-class TrickApp extends StatelessWidget {
-  const TrickApp({super.key});
-
+class ProAirApp extends StatelessWidget {
+  const ProAirApp({super.key});
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
-      theme: ThemeData.dark(useMaterial3: true).copyWith(
-        colorScheme: ColorScheme.fromSeed(
-          seedColor: Colors.cyan,
-          brightness: Brightness.dark,
-        ),
-      ),
-      home: const TrickDashboard(),
+      debugShowCheckedModeBanner: false,
+      theme: ThemeData.dark(useMaterial3: true),
+      home: const TrickListScreen(),
     );
   }
 }
 
-class TrickDashboard extends StatefulWidget {
-  const TrickDashboard({super.key});
-
+class TrickListScreen extends StatefulWidget {
+  const TrickListScreen({super.key});
   @override
-  State<TrickDashboard> createState() => _TrickDashboardState();
+  State<TrickListScreen> createState() => _TrickListScreenState();
 }
 
-class _TrickDashboardState extends State<TrickDashboard> {
-  // Logic Classes
-  final TrickTracker _tracker = TrickTracker();
-
-  // UI State
-  Map<String, dynamic>? _lastTrick;
-  final List<StreamSubscription<dynamic>> _subscriptions = [];
+class _TrickListScreenState extends State<TrickListScreen> {
+  final List<Map<String, dynamic>> _trickHistory = [];
+  final ContinuousEngine _engine = ContinuousEngine();
+  final List<StreamSubscription> _subs = [];
 
   @override
   void initState() {
     super.initState();
-    _startListening();
-  }
+    _engine.onTrickFinalized = (trick) {
+      if (mounted) setState(() => _trickHistory.insert(0, trick));
+    };
 
-  void _startListening() {
-    // We only need the Gyroscope for the actual rotation math
-    _subscriptions.add(
-      gyroscopeEventStream(
-        samplingPeriod: SensorInterval.fastestInterval,
-      ).listen((event) {
-        if (_tracker.isTracking) {
-          setState(() {
-            _tracker.updateFromGyro(event.x, event.y, event.z);
-          });
-        }
-      }),
-    );
+    _subs.add(accelerometerEventStream(samplingPeriod: SensorInterval.fastestInterval)
+        .listen((e) => _engine.updateAccel(e)));
+    _subs.add(gyroscopeEventStream(samplingPeriod: SensorInterval.fastestInterval)
+        .listen((e) => _engine.updateGyro(e)));
   }
 
   @override
   void dispose() {
-    for (var s in _subscriptions) {
-      s.cancel();
-    }
+    for (var s in _subs) { s.cancel(); }
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
+    bool isFlying = _engine.isFlying;
     return Scaffold(
-      appBar: AppBar(title: const Text('Nothing Phone Trick Pro')),
-      body: Column(
-        children: [
-          // TRICK RESULT DISPLAY
-          Expanded(
-            child: Center(
-              child: _tracker.isTracking
-                  ? _buildLiveCounter()
-                  : _buildFinalResult(),
-            ),
-          ),
-
-          // THE "HOLD TO TRICK" BUTTON
-          Padding(
-            padding: const EdgeInsets.all(32.0),
-            child: GestureDetector(
-              onTap: () {
-                setState(() {
-                  if (!_tracker.isTracking) {
-                    // STARTING THE TRICK
-                    _lastTrick = null;
-                    _tracker.startTrick();
-                  } else {
-                    // STOPPING THE TRICK
-                    _lastTrick = _tracker.stopAndAnalyze();
-                  }
-                });
-              },
-              child: AnimatedContainer(
-                duration: const Duration(milliseconds: 100),
-                height: 120,
-                width: 120,
-                decoration: BoxDecoration(
-                  color: _tracker.isTracking ? Colors.redAccent : Colors.cyan,
-                  shape: BoxShape.circle,
-                  boxShadow: [
-                    BoxShadow(
-                      color:
-                          (_tracker.isTracking ? Colors.redAccent : Colors.cyan)
-                              .withValues(alpha: 0.5),
-                      blurRadius: _tracker.isTracking ? 30 : 10,
-                      spreadRadius: _tracker.isTracking ? 10 : 2,
-                    ),
-                  ],
-                ),
-                child: Icon(
-                  _tracker.isTracking ? Icons.stop : Icons.play_arrow,
-                  size: 50,
-                  color: Colors.white,
-                ),
-              ),
-            ),
-          ),
-          const Text(
-            "TAP TO START - PERFORM TRICK - TAP TO STOP",
-            style: TextStyle(
-              letterSpacing: 1.2,
-              color: Colors.grey,
-              fontSize: 10,
-            ),
-          ),
-          const SizedBox(height: 20),
+      backgroundColor: Colors.black,
+      appBar: AppBar(
+        title: const Text('TRICK LOG', style: TextStyle(letterSpacing: 2, fontWeight: FontWeight.bold)),
+        backgroundColor: Colors.black,
+        actions: [
+          IconButton(icon: const Icon(Icons.refresh), onPressed: () => setState(() => _trickHistory.clear()))
         ],
       ),
-    );
-  }
-
-  Widget _buildLiveCounter() {
-    return Column(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        const Text(
-          "RECORDING...",
-          style: TextStyle(
-            color: Colors.redAccent,
-            fontWeight: FontWeight.bold,
+      body: Column(
+        children: [
+          // LIVE STATUS BAR
+          AnimatedContainer(
+            duration: const Duration(milliseconds: 300),
+            padding: const EdgeInsets.symmetric(vertical: 20, horizontal: 25),
+            color: isFlying ? Colors.blueAccent.withValues(alpha: 0.2) : Colors.white10,
+            child: Row(
+              children: [
+                Icon(isFlying ? Icons.airplanemode_active : Icons.check_circle_outline, 
+                     color: isFlying ? Colors.blueAccent : Colors.green),
+                const SizedBox(width: 15),
+                Text(isFlying ? "AIRBORNE" : "STEADY / READY",
+                    style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16, 
+                    color: isFlying ? Colors.blueAccent : Colors.green)),
+                const Spacer(),
+                Text("${_engine.currentG.toStringAsFixed(1)} G", style: const TextStyle(fontFamily: 'monospace')),
+              ],
+            ),
           ),
-        ),
-        const SizedBox(height: 20),
-        Text(
-          "${_tracker.totalPitchX.round()}° Pitch (X)",
-          style: const TextStyle(fontSize: 20),
-        ),
-        Text(
-          "${_tracker.totalYawY.round()}° Yaw (Y)",
-          style: const TextStyle(fontSize: 20),
-        ),
-        Text(
-          "${_tracker.totalRollZ.round()}° Roll (Z)",
-          style: const TextStyle(fontSize: 20),
-        ),
-      ],
-    );
-  }
-
-  Widget _buildFinalResult() {
-    if (_lastTrick == null) {
-      return const Text(
-        "Ready for a trick?",
-        style: TextStyle(fontSize: 24, color: Colors.grey),
-      );
-    }
-
-    return Column(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        const Text("LAST TRICK", style: TextStyle(color: Colors.cyan)),
-        Text(
-          _lastTrick!['trick'],
-          style: const TextStyle(
-            fontSize: 48,
-            fontWeight: FontWeight.normal,
-            color: Colors.white,
+          
+          Expanded(
+            child: _trickHistory.isEmpty
+                ? const Center(child: Text("Jump or flip to record", style: TextStyle(color: Colors.grey)))
+                : ListView.builder(
+                    padding: const EdgeInsets.all(10),
+                    itemCount: _trickHistory.length,
+                    itemBuilder: (context, i) {
+                      final t = _trickHistory[i];
+                      return Card(
+                        child: ListTile(
+                          title: Text(t['name'], style: const TextStyle(fontWeight: FontWeight.bold)),
+                          subtitle: Text("P: ${t['p']}° | Y: ${t['y']}° | R: ${t['r']}°"),
+                          trailing: Text(t['time'], style: const TextStyle(fontSize: 10, color: Colors.grey)),
+                        ),
+                      );
+                    },
+                  ),
           ),
-        ),
-        const SizedBox(height: 10),
-        Row(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            _stat("X", _lastTrick!['pitch_deg']),
-            _stat("Y", _lastTrick!['yaw_deg']),
-            _stat("Z", _lastTrick!['roll_deg']),
-          ],
-        ),
-      ],
-    );
-  }
-
-  Widget _stat(String label, int val) {
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 10),
-      child: Text(
-        "$label: $val°",
-        style: const TextStyle(fontFamily: 'monospace', color: Colors.grey),
+        ],
       ),
     );
   }
 }
 
-// --- MATH LOGIC CLASS ---
-class TrickTracker {
-  Quaternion currentOrientation = Quaternion.identity();
-  double totalPitchX = 0.0;
-  double totalYawY = 0.0;
-  double totalRollZ = 0.0;
-  int? _lastTimestamp;
-  bool isTracking = false;
+// --- CONTINUOUS TRACKING ENGINE ---
+class ContinuousEngine {
+  bool isFlying = false;
+  Function(Map<String, dynamic>)? onTrickFinalized;
 
-  void startTrick() {
-    currentOrientation = Quaternion.identity();
-    totalPitchX = 0;
-    totalYawY = 0;
-    totalRollZ = 0;
-    isTracking = true;
-    _lastTimestamp = DateTime.now().microsecondsSinceEpoch;
+  // Live Values
+  double currentG = 9.8;
+  double p = 0, y = 0, r = 0;
+  int? lastTs;
+
+  // Steadiness Detection
+  int _steadyCount = 0;
+  static const int steadyRequirement = 15; // Number of consecutive steady readings to stop
+
+  // Thresholds
+  static const double freefallTrigger = 3.5;  // Start if G drops below this
+  static const double gyroTrigger = 4.0;      // Start if spin exceeds this
+  static const double steadyGMin = 8.5;       // Lower bound of "Normal Gravity"
+  static const double steadyGMax = 11.5;      // Upper bound of "Normal Gravity"
+  static const double steadyGyro = 0.8;       // Max rotation allowed to be "Steady"
+
+  void updateAccel(AccelerometerEvent e) {
+    currentG = math.sqrt(e.x * e.x + e.y * e.y + e.z * e.z);
+
+    if (!isFlying) {
+      // TRIGGER START: Freefall (The "0° Jump" trigger)
+      if (currentG < freefallTrigger) {
+        _start();
+      }
+    } else {
+      _checkSteadiness();
+    }
   }
 
-  void updateFromGyro(double gx, double gy, double gz) {
+  void updateGyro(GyroscopeEvent e) {
+    double rotationSpeed = math.sqrt(e.x * e.x + e.y * e.y + e.z * e.z);
     int now = DateTime.now().microsecondsSinceEpoch;
-    if (_lastTimestamp == null) return;
-    double dt = (now - _lastTimestamp!) / 1000000.0;
-    _lastTimestamp = now;
 
-    const double radToDeg = 180.0 / math.pi;
-    totalPitchX += (gx * dt) * radToDeg;
-    totalYawY += (gy * dt) * radToDeg;
-    totalRollZ += (gz * dt) * radToDeg;
-
-    Vector3 gyroVector = Vector3(gx, gy, gz);
-    double angularSpeed = gyroVector.length;
-    if (angularSpeed > 0.1) {
-      Quaternion deltaQ = Quaternion.axisAngle(
-        gyroVector / angularSpeed,
-        angularSpeed * dt,
-      );
-      currentOrientation = currentOrientation * deltaQ;
-      currentOrientation.normalize();
+    if (!isFlying) {
+      // TRIGGER START: Fast Rotation (The "Spin" trigger)
+      if (rotationSpeed > gyroTrigger) {
+        _start();
+      }
+    } else {
+      // INTEGRATION
+      double dt = (now - (lastTs ?? now)) / 1000000.0;
+      lastTs = now;
+      const double toDeg = 180 / math.pi;
+      p += (e.x * dt) * toDeg;
+      y += (e.y * dt) * toDeg;
+      r += (e.z * dt) * toDeg;
+      
+      _checkSteadiness(currentRotation: rotationSpeed);
     }
   }
 
-  Map<String, dynamic> stopAndAnalyze() {
-    isTracking = false;
-    String trickName = "Bail...";
+  void _checkSteadiness({double? currentRotation}) {
+    // If G is normal AND rotation is low
+    bool gIsSteady = currentG > steadyGMin && currentG < steadyGMax;
+    bool rotIsSteady = (currentRotation ?? 0) < steadyGyro;
 
-    double absX = totalPitchX.abs();
-    double absY = totalYawY.abs();
-    double absZ = totalRollZ.abs();
+    if (gIsSteady && rotIsSteady) {
+      _steadyCount++;
+      if (_steadyCount > steadyRequirement) {
+        _finalize();
+      }
+    } else {
+      _steadyCount = 0; // Reset if any movement detected
+    }
+  }
 
-    // High sensitivity threshold (adjust as needed)
-    if (absX > 280 && absX > absY && absX > absZ) {
-      trickName = totalPitchX > 0 ? "Backflip" : "Frontflip";
-      if (absX > 600) trickName = "Double $trickName";
-    } else if (absY > 280 && absY > absX && absY > absZ) {
-      trickName = totalYawY > 0 ? "Heelflip" : "Kickflip";
-      if (absY > 600) trickName = "Double $trickName";
-    } else if (absZ > 280 && absZ > absX && absZ > absY) {
-      trickName = totalRollZ > 0 ? "FS" : "BS";
-      trickName = absZ > 600 ? "$trickName 720" : "$trickName 360";
+  void _start() {
+    isFlying = true;
+    p = 0; y = 0; r = 0;
+    _steadyCount = 0;
+    lastTs = DateTime.now().microsecondsSinceEpoch;
+  }
+
+  void _finalize() {
+    if (!isFlying) return;
+    
+    double ap = p.abs(), ay = y.abs(), ar = r.abs();
+    String name = "";
+
+    // Identify Trick
+    if (ap < 45 && ay < 45 && ar < 45) {
+      name = "Straight Jump"; // The 0° Spin Jump
+    } else if (ap > 280 && ap > ay && ap > ar) {
+      name = p > 0 ? "Backflip" : "Frontflip";
+      if (ap > 600) name = "Double $name";
+    } else if (ay > 280 && ay > ap && ay > ar) {
+      name = y > 0 ? "Heelflip" : "Kickflip";
+      if (ay > 600) name = "Double $name";
+    } else if (ar > 140 && ar > ap && ar > ay) {
+      name = r > 0 ? "FS" : "BS";
+      final snappedAr = (ar / 180).round() * 180;
+      name = '$name $snappedAr';
+    } else {
+      name = "Fail";
     }
 
-    return {
-      "trick": trickName,
-      "pitch_deg": totalPitchX.round(),
-      "yaw_deg": totalYawY.round(),
-      "roll_deg": totalRollZ.round(),
-    };
+    onTrickFinalized?.call({
+      "name": name,
+      "p": p.round(), "y": y.round(), "r": r.round(),
+      "time": DateTime.now().toString().split('.').first.split(' ').last,
+    });
+
+    isFlying = false;
+    lastTs = null;
+    _steadyCount = 0;
   }
 }
